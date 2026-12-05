@@ -1,5 +1,7 @@
 # RepoLens — Agent Task Plan
 
+> **Status note (2026-12-05):** The phase/task material below records the original V1 build plan and development history; it is not a statement that each old task remains unimplemented. Some original prompts describe two validation retries; current code performs one retry after the initial plan. See the exact transition documented in [ARCHITECTURE.md](ARCHITECTURE.md). The active prioritized V1.1 backlog is appended at the end and is based on [AUDIT.md](AUDIT.md). Use [AGENTS.md](AGENTS.md) and the verified architecture for current engineering instructions and behavior.
+
 > How to use this file:
 > Give the agent one task at a time.
 > Wait for it to finish and confirm tests pass before giving the next task.
@@ -1092,4 +1094,195 @@ Phase 6 — Polish
    > "Read AGENT.md and ARCHITECTURE.md before doing anything. We are on Task [X.Y]. Here is the task prompt: [paste task]"
 
 6. **The fixture repos (Task 1.3) are critical.** If they are weak or unrealistic, all later tests will be meaningless. Review them manually before proceeding to Phase 2.
+
+---
+
+## Active V1.1 Backlog (Prioritized 2026-12-05)
+
+These tasks supersede the original phase prompts for current implementation work. Do one focused task at a time. Add regression tests for each bug fix, run targeted checks, and update `ARCHITECTURE.md` and `AUDIT.md` when verified behavior changes. Do not install dependencies, commit, push, or merge without approval.
+
+### P0 — Correctness and security
+
+#### V11-P0-01 — Prevent GitHub URL credential disclosure (SEC-001)
+
+- Redact URL user information before CLI output and all errors/logs.
+- Prefer a credential helper or environment-based authentication rather than embedding tokens in clone URLs.
+- **Acceptance:** Credential-bearing test URLs never expose username/password/token in console output, errors, or captured logs; ordinary public URLs still clone through the mocked Git path; clone failures retain useful sanitized diagnostics.
+- **Regression tests:** CLI redaction success/failure cases and repo-loader sanitization tests. Do not use a real token or network.
+- **Dependencies:** None.
+
+#### V11-P0-02 — Resolve relative imports with Python package levels (COR-001)
+
+- Preserve `ast.ImportFrom.level` in import facts and resolve package-relative imports correctly.
+- **Acceptance:** Graph edges match expected targets for one-level and parent-level imports; unresolved imports do not create guessed edges; existing absolute-import behavior remains covered.
+- **Regression tests:** Nested packages, `from . import x`, `from ..common import x`, package initializers, namespace-package policy.
+- **Dependencies:** Complete before building symbol-level graphs.
+
+#### V11-P0-03 — Enforce complete plan invariants (COR-005)
+
+- Validate duplicate class assignments and define class move/stay completeness; reject duplicate planned destination paths and unsafe path shapes.
+- **Acceptance:** A plan passes only when all declared source entities and destinations satisfy the chosen invariants; invalid paths and duplicate destinations return actionable feedback.
+- **Regression tests:** Duplicate/missing/overlapping class cases, duplicate paths, absolute paths, traversal paths, filename/path mismatch, and valid nested destinations.
+- **Dependencies:** Coordinate with V11-P0-04 and feasibility input contract.
+
+#### V11-P0-04 — Prevent invalid plans from producing safe feasibility claims (COR-003)
+
+- Define graph behavior after the bounded planning retries are exhausted.
+- **Acceptance:** No move from an invalid or unvalidated plan is represented as safe. The final state and report explicitly show invalidity/retry exhaustion or contain only a deterministically validated subset.
+- **Regression tests:** Full graph with a mock planner returning an invalid plan through every retry; verify route, final state and rendered report.
+- **Dependencies:** V11-P0-03 validation contract; coordinate with V11-P1-04 partial-report policy.
+
+#### V11-P0-05 — Assess cycles against a proposed extraction graph (COR-004)
+
+- Model the dependency changes for a candidate move and detect direct and transitive cycles, or conservatively return an unknown/not-assessed outcome when evidence is insufficient.
+- **Acceptance:** Feasibility does not report “safe” solely because a new proposed destination is absent from the current graph; simulated cycle decisions match the modeled graph.
+- **Regression tests:** New destination, direct and transitive cycle, existing destination, and no-cycle cases.
+- **Dependencies:** V11-P0-02 import-resolution accuracy and V11-P0-03 destination invariants.
+
+### P1 — Reliability and LLM efficiency
+
+#### V11-P1-01 — Use one provider completion per structured result (REL-001)
+
+- Capture structured output and usage metadata from the same provider response where possible.
+- **Acceptance:** A successful structured result performs one mock provider request; retry count, duration and token accounting match actual calls.
+- **Regression tests:** Success, transient failure then success, schema failure, exhausted retry, per-provider metadata shape. No live API calls.
+- **Dependencies:** None.
+
+#### V11-P1-02 — Connect or remove the documented env-file behavior (REL-002)
+
+- Decide the supported key-loading policy and make implementation and docs agree.
+- **Acceptance:** Keys from documented sources resolve with defined precedence; values never appear in logs/errors/reports; tests use temporary synthetic credentials only.
+- **Regression tests:** Environment overrides file; file-only key behavior; absent file; no-secret-output checks.
+- **Dependencies:** SEC-001 credential-handling policy.
+
+#### V11-P1-03 — Report provider initialization failures safely (REL-003)
+
+- Distinguish missing credentials from invalid provider configuration, missing optional integration, and model-constructor errors.
+- **Acceptance:** Offline fallback remains usable; setup failures yield actionable sanitized diagnostics and do not expose keys.
+- **Regression tests:** Mock import/constructor failures and invalid configuration; assert redaction.
+- **Dependencies:** V11-P1-02.
+
+#### V11-P1-04 — Define fatal and partial-report behavior (REL-005)
+
+- Decide whether ingestion failures stop report generation or produce a clearly labeled partial report.
+- **Acceptance:** Invalid path and no-Python-file input cannot appear as a successful complete analysis; CLI exit and report behavior are consistent and documented.
+- **Regression tests:** CLI invocation for invalid path and empty repository; verify exit status, user message and output files.
+- **Dependencies:** Coordinate with V11-P0-04.
+
+#### V11-P1-05 — Correct summary framework value (COR-006)
+
+- Carry deterministic Flask/FastAPI detection into `RepositorySummary` and the planning prompt.
+- **Acceptance:** Summary and prompt identify the fixture's detected framework; unknown remains valid for repositories where no supported framework is detected.
+- **Regression tests:** Flask, FastAPI and unknown prompt/model summary cases; mock prompt capture only.
+- **Dependencies:** None.
+
+#### V11-P1-06 — Decide and test self-import cycle policy (COR-002)
+
+- Specify whether a self-edge is a circular import and align SCC output/report wording.
+- **Acceptance:** Self-loop handling is explicit; isolated nodes and multi-node cycles retain correct behavior.
+- **Regression tests:** Self-loop, no-edge singleton, two-node and larger SCC cases.
+- **Dependencies:** None.
+
+### P2 — Maintainability, performance and testing
+
+#### V11-P2-01 — Make the `--log-file` option effective (CLI-001)
+
+- Wire the selected path to logger configuration, or remove the option if unsupported.
+- **Acceptance:** A CLI run with a temporary path writes logs there; default logging remains compatible and handlers are not duplicated.
+- **Regression tests:** Click runner with temporary output; repeated logger setup.
+- **Dependencies:** None.
+
+#### V11-P2-02 — Decide whether to collect Git metadata (DATA-001)
+
+- Either implement optional read-only metadata collection with timeouts or revise user-facing docs to say it is unavailable.
+- **Acceptance:** Chosen behavior is reflected in state, report, tests and docs; Git absence is handled without failing analysis.
+- **Regression tests:** Mock Git metadata success, non-Git directory and Git failure; no source execution.
+- **Dependencies:** None.
+
+#### V11-P2-03 — Establish score benchmarks before changing the formula (RISK-001)
+
+- Evaluate absolute issue penalties against repositories of varied sizes and issue severity.
+- **Acceptance:** A documented rationale and representative benchmark exist before any score semantics change; report labels do not imply calibrated quality without evidence.
+- **Regression tests:** Formula tests and size/issue benchmark invariants for any adopted scoring change.
+- **Dependencies:** Benchmark fixtures/data; no scoring rewrite before evaluation.
+
+#### V11-P2-04 — Reduce duplicate scans and AST parsing (PERF-001)
+
+- Measure scan/read/parse counts and optimize only where the result preserves clear contracts.
+- **Acceptance:** Benchmarks show reduced work on representative repositories and output facts/issues remain equivalent.
+- **Regression tests:** Equivalence tests and instrumentation for file-read/parse counts.
+- **Dependencies:** Keep independent from import-resolution changes; benchmark first.
+
+#### V11-P2-05 — Stress-test graph cycle detection (PERF-002)
+
+- Establish supported dependency graph size/depth and replace recursive traversal if limits are inadequate.
+- **Acceptance:** A synthetic graph beyond the current recursion threshold is handled or rejected with an explicit bound; cycle results remain correct.
+- **Regression tests:** Long chain and SCC stress cases.
+- **Dependencies:** Benchmark/stress harness.
+
+#### V11-P2-06 — Triage and reduce mypy baseline (TECH-001)
+
+- Resolve the 80 observed current-venv errors incrementally (79 in the earlier Phase 0 environment) and decide when CI can gate on mypy.
+- **Acceptance:** Each increment lowers the checked baseline without masking it; CI policy is explicit and the selected type-check command passes before making it blocking.
+- **Regression tests:** Type check plus targeted runtime tests for any contract changes.
+- **Dependencies:** Coordinate with changes to GraphState/node result types.
+
+#### V11-P2-07 — Add full graph offline coverage (TEST-001)
+
+- Exercise the messy FastAPI fixture, fallback planning, validation exhaustion and report paths end to end using mocks.
+- **Acceptance:** No test requires credentials, network access, or executing target fixture code; results assert state transitions and report status.
+- **Regression tests:** New graph integration cases, including COR-003 and REL-005.
+- **Dependencies:** V11-P0-03, V11-P0-04 and V11-P1-04 define expected behavior.
+
+#### V11-P2-08 — Reconcile README with verified behavior (DOC-001)
+
+- Correct test badge/path, provider setup, dependencies, framework/metadata and GitHub URL claims after implementation decisions land.
+- **Acceptance:** Every quick-start command points to an existing fixture or clearly labeled placeholder; config behavior matches source; no future feature is described as current.
+- **Regression tests:** Link/path checks where practical and documentation review against source.
+- **Dependencies:** REL-002 and DATA-001; README changes require authorization for that file.
+
+#### V11-P2-09 - Make development and build results reproducible (ENV-001)
+
+- Define a supported, reviewable version policy for runtime dependencies, development tools, and isolated build requirements without upgrading dependencies opportunistically.
+- **Acceptance:** A clean Windows environment can install the documented tool set and reproduce dependency checks, tests, Ruff, mypy, wheel build, and Twine validation; the chosen policy is documented and does not require a global Python installation.
+- **Regression tests/checks:** Repeat the complete baseline in a fresh environment; retain a version inventory and record interpreter/tool versions. Do not add a lockfile or pin versions until the policy is approved.
+- **Dependencies:** None; coordinate with package metadata changes before altering project dependency declarations.
+
+#### V11-P2-10 - Keep wheel validation and package metadata clean (PKG-002)
+
+- Automate checks that the normal wheel contains runtime modules and both Jinja templates, excludes development artifacts, and can generate a report after installation.
+- Resolve the missing `long_description` and `long_description_content_type` warnings reported by Twine.
+- **Acceptance:** `python -m build` succeeds, archive contents meet the package contract, an isolated installed-wheel report smoke test passes offline, and `python -m twine check dist/*` passes without metadata warnings.
+- **Regression tests/checks:** Wheel archive inspection, isolated installation and fixture report generation with zero provider calls, and Twine check.
+- **Dependencies:** ENV-001 tool/build policy; no target fixture code may execute.
+
+#### V11-P2-11 - Handle Windows console encodings (ENV-002)
+
+- Make CLI progress and status output work with common Windows console encodings, including CP1252, or provide a documented UTF-8 mode.
+- **Acceptance:** The CLI can analyze the static fixture and generate reports under CP1252 and UTF-8 output without `UnicodeEncodeError`; output remains useful and secrets are not introduced.
+- **Regression tests:** Click/console tests for CP1252 and UTF-8, with no provider calls and no execution of fixture code.
+- **Dependencies:** None.
+
+### P3 — Foundations for repository intelligence
+
+#### V11-P3-01 — Define stable symbol identity and relationships
+
+- Specify deterministic IDs for functions/classes and relationships needed for symbol-level dependency graphs.
+- **Acceptance:** Design note addresses nested definitions, overloads, duplicate names, paths, and version stability; no UI or retrieval coupling.
+- **Regression tests:** Contract fixtures designed before implementation.
+- **Dependencies:** COR-001 and advanced static-analysis accuracy tasks.
+
+#### V11-P3-02 — Define structured analysis artifact contract
+
+- Specify a versioned serialization of repository facts, graph edges, issues and provenance.
+- **Acceptance:** Schema includes tool/version metadata and deterministic ordering; reading/writing artifacts does not require LLM or frontend dependencies.
+- **Regression tests:** Round-trip and compatibility tests before implementation.
+- **Dependencies:** V11-P3-01; keep independent of retrieval storage decisions.
+
+#### V11-P3-03 — Prototype incremental analysis foundations
+
+- Identify cacheable deterministic stages and invalidation inputs without adding premature services or databases.
+- **Acceptance:** A design/benchmark shows correctness under file add/change/delete and config change before introducing persistent cache infrastructure.
+- **Regression tests:** Change invalidation scenarios planned with the prototype.
+- **Dependencies:** V11-P2-04 benchmarks and V11-P3-02 artifact contract.
 ```

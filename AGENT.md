@@ -138,7 +138,7 @@ Full folder structure with file descriptions is in ARCHITECTURE.md Section 14.
 ```
 INGESTION → ANALYSIS → SEMANTIC CLASSIFICATION → PLANNING
                                                       ↑
-                                   VALIDATION ────────┘ (max 2 retries)
+                                   VALIDATION ────────┘ (one retry after initial plan)
                                         ↓
                                    FEASIBILITY
                                         ↓
@@ -147,7 +147,7 @@ INGESTION → ANALYSIS → SEMANTIC CLASSIFICATION → PLANNING
                                        END
 ```
 
-6 nodes. 1 conditional loop (Validation → Planning, bounded at 2 retries).
+6 nodes. 1 conditional loop (Validation → Planning). The initial state sets retry_count=0; validation increments before routing. The first invalid plan routes to planning at count 1; a second invalid plan routes to feasibility at count 2. This is one retry after the initial plan, not two retries.
 No execution node. No human review node. No file modification.
 
 ---
