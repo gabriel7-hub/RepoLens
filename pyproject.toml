@@ -40,3 +40,9 @@ warn_unused_configs = true
 exclude = [
     "tests/fixtures",
 ]
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["repolens", "repolens.*"]
+
+[tool.setuptools.package-data]
+repolens = ["report/templates/*.jinja2"]
