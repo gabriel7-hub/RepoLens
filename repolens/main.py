@@ -41,13 +41,18 @@ def analyze(
     set_level(verbose)
 
     try:
-        from repolens.utils.repo_loader import is_github_url, clone_repo, cleanup_repo
+        from repolens.utils.repo_loader import (
+            validate_repository_source,
+            clone_repo,
+            cleanup_repo,
+        )
 
         cloned_path = None
         analysis_path = repo_path
-        if is_github_url(repo_path):
-            console.print(f"[bold green]Cloning repository from {repo_path}...[/bold green]")
-            cloned_path = clone_repo(repo_path)
+        clone_url = validate_repository_source(repo_path)
+        if clone_url is not None:
+            console.print(f"[bold green]Cloning repository from {clone_url}...[/bold green]")
+            cloned_path = clone_repo(clone_url)
             analysis_path = str(cloned_path)
 
         analysis_config = load_config(config) if config is not None else AnalysisConfig()

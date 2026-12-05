@@ -1103,12 +1103,13 @@ These tasks supersede the original phase prompts for current implementation work
 
 ### P0 — Correctness and security
 
-#### V11-P0-01 — Prevent GitHub URL credential disclosure (SEC-001)
+#### V11-P0-01 — Prevent GitHub URL credential disclosure (SEC-001) — Complete
 
-- Redact URL user information before CLI output and all errors/logs.
-- Prefer a credential helper or environment-based authentication rather than embedding tokens in clone URLs.
-- **Acceptance:** Credential-bearing test URLs never expose username/password/token in console output, errors, or captured logs; ordinary public URLs still clone through the mocked Git path; clone failures retain useful sanitized diagnostics.
-- **Regression tests:** CLI redaction success/failure cases and repo-loader sanitization tests. Do not use a real token or network.
+- Shared validation rejects URL user information before output, logs, temporary-directory creation, or Git invocation. Malformed URL-like inputs fail instead of falling through to local-path analysis.
+- Credential-free public GitHub URLs remain supported. Private repositories require Git Credential Manager or another Git credential helper. Embedded URL credentials are intentionally unsupported.
+- Clone diagnostics categorize failures without including raw stderr, command arguments, or chained subprocess exceptions, including in verbose tracebacks.
+- **Acceptance:** Satisfied by regression tests using fake sentinels and mocked subprocesses; local repository analysis remains supported.
+- **Verification:** Focused regression tests: 28 passed; full suite: 211 passed. Ruff: 75 diagnostics versus baseline 78, with no new diagnostics. Mypy: 80 errors, unchanged from baseline, with no new diagnostics in changed files. `git diff --check` passed; standalone mypy on `repo_loader.py` passed.
 - **Dependencies:** None.
 
 #### V11-P0-02 — Resolve relative imports with Python package levels (COR-001)

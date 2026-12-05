@@ -87,16 +87,15 @@ Priority meanings: **P0** blocks correctness/security; **P1** reliability or use
 
 ## Findings
 
-### SEC-001 — GitHub URL credentials can be printed
+### SEC-001 — GitHub URL credentials can be printed — Resolved in V1.1
 
-- **Classification:** Confirmed security defect; **severity:** High; **priority:** P0.
+- **Classification:** Confirmed security defect; **severity:** High; **priority:** P0; **status:** Complete.
 - **Affected:** `repolens/main.py:48-50`; `repolens/utils/repo_loader.py:64-83, 122-140`.
-- **Current behavior:** The CLI prints the supplied repository URL before cloning. URL normalization preserves URL user information. Several clone error messages include the original URL. A credential-bearing GitHub URL can therefore appear in terminal output or an error.
-- **Expected behavior:** Credentials must never be echoed, logged, or included in error text; use a credential mechanism that does not expose secrets in the URL.
-- **Supporting evidence:** Direct source inspection; URL credentials are accepted by existing tests in `tests/unit/test_repo_loader.py`.
-- **Reproduction status:** Source-confirmed; no credential was used during this audit.
-- **Proposed solution:** Redact URL user information before display/errors and avoid embedding credentials in clone URLs. Prefer environment or Git credential helpers.
-- **Required regression tests:** Credential-bearing URL is redacted in CLI output and clone errors; ensure no token substring enters logs/exceptions.
+- **Resolved behavior:** Shared repository-source validation rejects URL user information before CLI output, logging, temporary-directory creation, or Git invocation. URL-like malformed inputs fail safely. Git stderr and subprocess exceptions are not included in diagnostics, including verbose tracebacks.
+- **Authentication policy:** Credential-free public GitHub URLs remain supported. Private repositories require Git Credential Manager or another Git credential helper. Embedded username/password/token URLs are intentionally unsupported (compatibility change).
+- **Verification:** Final regression tests use fake sentinels and mocked subprocesses. The focused tests pass (28), the full suite passes (211), Ruff reports 75 diagnostics versus the recorded baseline of 78 with no new diagnostics, mypy reports the baseline 80 errors with no new diagnostics in changed files, and `git diff --check` passes. `repo_loader.py` is clean under standalone mypy.
+- **Test isolation note:** The first red-phase CLI test invocation did not initially mock `subprocess.run`; Git attempted a connection and failed before a clone completed. The test was corrected immediately, and all subsequent regression tests mock subprocesses.
+- **Remaining limitation:** A configured Git credential helper controls its own credential storage and diagnostics; RepoLens does not manage or audit that helper.
 - **Dependencies:** None. Handle before any expansion of GitHub authentication support.
 
 ### COR-001 — Relative import level is discarded

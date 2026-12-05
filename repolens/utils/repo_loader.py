@@ -4,11 +4,80 @@ Repository loader utility for RepoLens.
 Provides utilities to fetch repositories from GitHub into temporary directories.
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
+
+_CREDENTIAL_URL_ERROR = (
+    "Credentials in repository URLs are not supported. Configure Git Credential "
+    "Manager or another Git credential helper, then use a credential-free GitHub URL."
+)
+_INVALID_REPOSITORY_URL_ERROR = "Invalid GitHub repository URL."
+
+
+def validate_repository_source(source: str) -> str | None:
+    """Return a normalized GitHub clone URL, or ``None`` for a local path.
+
+    URL-like inputs are validated here so malformed remote URLs cannot fall
+    through to local-path analysis. URL user information is rejected before
+    any caller can print the source or start a clone.
+
+    Raises:
+        ValueError: If a URL-like source is invalid or contains URL user
+            information.
+    """
+    candidate = source
+    if candidate.startswith(("github.com/", "www.github.com/")):
+        candidate = "https://" + candidate
+
+    is_windows_path = bool(re.match(r"^[A-Za-z]:", candidate))
+    is_unc_path = candidate.startswith(("\\\\", "//")) and "://" not in candidate
+    if candidate.startswith("//") and is_unc_path:
+        try:
+            network_host = urlparse("https:" + candidate).hostname
+        except ValueError:
+            network_host = None
+        if network_host in ("github.com", "www.github.com"):
+            raise ValueError(_INVALID_REPOSITORY_URL_ERROR) from None
+    has_uri_scheme = bool(re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", candidate))
+    looks_remote = (
+        candidate.startswith(("http://", "https://"))
+        or has_uri_scheme and not is_windows_path
+        or bool(re.match(r"^[^/\\]+@[^/\\:]+:", candidate))
+    )
+    if is_unc_path or not looks_remote:
+        return None
+
+    try:
+        parsed = urlparse(candidate)
+        hostname = parsed.hostname
+        # Accessing .port also validates malformed numeric ports.
+        port = parsed.port
+    except ValueError:
+        raise ValueError(_INVALID_REPOSITORY_URL_ERROR) from None
+
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(_CREDENTIAL_URL_ERROR)
+
+    if (
+        parsed.scheme.lower() not in ("http", "https")
+        or hostname not in ("github.com", "www.github.com")
+        or port is not None
+    ):
+        raise ValueError(_INVALID_REPOSITORY_URL_ERROR)
+
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if len(path_parts) < 2 or path_parts[0] in (".", "..") or path_parts[1] in (".", ".."):
+        raise ValueError(_INVALID_REPOSITORY_URL_ERROR)
+
+    owner, repository = path_parts[:2]
+    repository = repository.removesuffix(".git")
+    if not owner or not repository:
+        raise ValueError(_INVALID_REPOSITORY_URL_ERROR)
+    return f"https://github.com/{owner}/{repository}.git"
 
 
 def is_github_url(path: str) -> bool:
@@ -19,26 +88,13 @@ def is_github_url(path: str) -> bool:
         path: The path or URL to check.
 
     Returns:
-        True if the path is a valid GitHub URL, False otherwise.
+        True for a supported GitHub URL, False for a local path.
+
+    Raises:
+        ValueError: If the input is URL-like but invalid or contains URL user
+            information.
     """
-    try:
-        if path.startswith(("github.com/", "www.github.com/")):
-            path = "https://" + path
-            
-        parsed = urlparse(path)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        if parsed.hostname not in ("github.com", "www.github.com"):
-            return False
-        
-        # Check if it has at least user and repo parts
-        path_parts = [p for p in parsed.path.split("/") if p]
-        if len(path_parts) < 2:
-            return False
-            
-        return True
-    except Exception:
-        return False
+    return validate_repository_source(path) is not None
 
 
 def normalize_github_url(url: str) -> str:
@@ -59,28 +115,12 @@ def normalize_github_url(url: str) -> str:
         The normalized GitHub clone URL.
         
     Raises:
-        ValueError: If the URL is not a valid GitHub URL.
+        ValueError: If the URL is invalid or contains URL user information.
     """
-    if url.startswith(("github.com/", "www.github.com/")):
-        url = "https://" + url
-        
-    if not is_github_url(url):
-        raise ValueError(f"Invalid GitHub URL: {url}")
-        
-    parsed = urlparse(url)
-    path_parts = [p for p in parsed.path.split("/") if p]
-    
-    user = path_parts[0]
-    repo = path_parts[1]
-    
-    if repo.endswith(".git"):
-        repo = repo[:-4]
-        
-    auth = ""
-    if "@" in parsed.netloc:
-        auth = parsed.netloc.split("@", 1)[0] + "@"
-        
-    return f"https://{auth}github.com/{user}/{repo}.git"
+    normalized_url = validate_repository_source(url)
+    if normalized_url is None:
+        raise ValueError(_INVALID_REPOSITORY_URL_ERROR)
+    return normalized_url
 
 
 def clone_repo(url: str) -> Path:
@@ -121,23 +161,20 @@ def clone_repo(url: str) -> Path:
         return Path(temp_dir)
     except subprocess.CalledProcessError as exc:
         cleanup_repo(Path(temp_dir))
-        stderr = exc.stderr.strip()
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
         lower_stderr = stderr.lower()
         
         if "authentication failed" in lower_stderr or "could not read username" in lower_stderr:
-            raise RuntimeError(
-                f"Authentication failed for private repository: {url}\n"
-                "Please ensure you have access and your Git credentials are configured."
-            ) from exc
+            message = _CREDENTIAL_URL_ERROR
         elif "not found" in lower_stderr:
-            raise RuntimeError(f"Repository does not exist or is private: {url}") from exc
+            message = "Repository was not found or is private."
         elif "could not resolve host" in lower_stderr or "connection timed out" in lower_stderr or "network is unreachable" in lower_stderr:
-            raise RuntimeError(
-                f"Network failure while cloning repository: {url}\n"
-                "Please check your internet connection."
-            ) from exc
+            message = "Network failure while cloning the repository. Check your connection."
         else:
-            raise RuntimeError(f"Failed to clone repository: {stderr}") from exc
+            message = "Git failed to clone the repository. Check the URL and Git configuration."
+        raise RuntimeError(message) from None
 
 
 def cleanup_repo(path: Path) -> None:

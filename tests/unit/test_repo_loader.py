@@ -1,4 +1,5 @@
 import subprocess
+import traceback
 from unittest.mock import patch
 
 import pytest
@@ -18,14 +19,15 @@ def test_is_github_url_valid():
     assert is_github_url("https://github.com/user/repo/tree/main") is True
     assert is_github_url("github.com/user/repo") is True
     assert is_github_url("www.github.com/user/repo") is True
-    assert is_github_url("https://token@github.com/user/repo") is True
-    assert is_github_url("https://user:token@github.com/user/repo") is True
 
 
 def test_is_github_url_invalid():
-    assert is_github_url("https://gitlab.com/user/repo") is False
-    assert is_github_url("https://github.com/user") is False  # Missing repo
-    assert is_github_url("ftp://github.com/user/repo") is False
+    with pytest.raises(ValueError, match="GitHub repository URL"):
+        is_github_url("https://gitlab.com/user/repo")
+    with pytest.raises(ValueError, match="GitHub repository URL"):
+        is_github_url("https://github.com/user")  # Missing repo
+    with pytest.raises(ValueError, match="GitHub repository URL"):
+        is_github_url("ftp://github.com/user/repo")
     assert is_github_url("") is False
     assert is_github_url("/local/path/to/repo") is False
 
@@ -39,17 +41,59 @@ def test_normalize_github_url_valid():
     assert normalize_github_url("github.com/user/repo") == expected
     assert normalize_github_url("www.github.com/user/repo") == expected
     
-    auth_expected = "https://token@github.com/user/repo.git"
-    assert normalize_github_url("https://token@github.com/user/repo") == auth_expected
-    assert normalize_github_url("https://token@www.github.com/user/repo") == auth_expected
-    
-    full_auth_expected = "https://user:token@github.com/user/repo.git"
-    assert normalize_github_url("https://user:token@github.com/user/repo") == full_auth_expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://fake-user@github.com/user/repo",
+        "https://@github.com/user/repo",
+        "https://:@github.com/user/repo",
+        "https://fake-user:fake-password@github.com/user/repo",
+        "https://fake-token@github.com/user/repo",
+        "https://fake%2Duser:fake%2Dtoken@github.com/user/repo",
+        "https://%66ake-user:%66ake-token@github.com/user/repo",
+    ],
+)
+def test_credential_bearing_urls_are_rejected_without_echoing(url):
+    with pytest.raises(ValueError) as error:
+        normalize_github_url(url)
+    assert "Git Credential Manager" in str(error.value)
+    assert "fake" not in str(error.value)
 
 
 def test_normalize_github_url_invalid():
-    with pytest.raises(ValueError, match="Invalid GitHub URL"):
+    with pytest.raises(ValueError, match="GitHub repository URL"):
         normalize_github_url("https://gitlab.com/user/repo")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com",
+        "https:/github.com/user/repo",
+        "https://[broken/github.com/user/repo",
+        "ftp://github.com/user/repo",
+        "//github.com/user/repo",
+    ],
+)
+def test_malformed_remote_urls_are_rejected_safely(url):
+    with pytest.raises(ValueError, match="GitHub repository URL") as error:
+        is_github_url(url)
+    assert url not in str(error.value)
+
+
+@patch("repolens.utils.repo_loader.subprocess.run")
+@patch("repolens.utils.repo_loader.shutil.which")
+@patch("repolens.utils.repo_loader.tempfile.mkdtemp")
+def test_clone_rejects_credentials_before_tempdir_and_subprocess(
+    mock_mkdtemp, mock_which, mock_run
+):
+    with pytest.raises(ValueError, match="Git Credential Manager"):
+        clone_repo("https://fake-token@github.com/user/repo")
+    mock_mkdtemp.assert_not_called()
+    mock_which.assert_not_called()
+    mock_run.assert_not_called()
 
 
 def test_cleanup_repo_success(tmp_path):
@@ -119,15 +163,18 @@ def test_clone_repo_auth_failure(mock_mkdtemp, mock_which, mock_run, tmp_path):
     mock_mkdtemp.return_value = str(fake_temp_dir)
     
     # Simulate auth failure
+    sentinel = "fake-token-from-git-stderr"
     mock_run.side_effect = subprocess.CalledProcessError(
         returncode=128,
-        cmd=["git", "clone"],
-        stderr="fatal: Authentication failed for 'https://github.com/user/repo.git/'\n"
+        cmd=["git", "clone", sentinel],
+        stderr=f"fatal: Authentication failed; helper echoed {sentinel}\n",
     )
     
-    with pytest.raises(RuntimeError, match="Authentication failed for private repository"):
+    with pytest.raises(RuntimeError, match="Git Credential Manager") as error:
         clone_repo("https://github.com/user/repo")
-        
+    assert sentinel not in str(error.value)
+    assert error.value.__cause__ is None
+    assert sentinel not in "".join(traceback.format_exception(error.value))
     assert not fake_temp_dir.exists()  # Ensure cleanup was called
 
 
@@ -148,7 +195,7 @@ def test_clone_repo_not_found(mock_mkdtemp, mock_which, mock_run, tmp_path):
         stderr="remote: Repository not found.\n"
     )
     
-    with pytest.raises(RuntimeError, match="Repository does not exist or is private"):
+    with pytest.raises(RuntimeError, match="Repository was not found or is private"):
         clone_repo("https://github.com/user/repo")
         
     assert not fake_temp_dir.exists()

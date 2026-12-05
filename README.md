@@ -7,6 +7,8 @@
 
 RepoLens is an AI-assisted repository analysis platform that combines deterministic static analysis with structured LLM reasoning to generate professional **Repository Health Reports** for Python repositories.
 
+When analyzing GitHub repositories, use a credential-free HTTPS URL. RepoLens intentionally rejects URLs containing a username, password, or token. For private repositories, configure Git Credential Manager or another Git credential helper before running RepoLens. Local repository paths continue to work as usual.
+
 It is designed for **Flask** and **FastAPI** codebases and helps developers understand architecture, hotspots, and refactoring opportunities **without modifying the repository**.
 
 ---
